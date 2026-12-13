@@ -210,7 +210,7 @@ function account(N){
  const go=async create=>{
   msg.textContent='Patiente…';
   const id={email:mail.value.trim(),password:pass.value};
-  const {data,error}=await(create?sb.auth.signUp(id):sb.auth.signInWithPassword(id));
+  const {data,error}=await(create?sb.auth.signUp({...id,options:{emailRedirectTo:location.origin+location.pathname}}):sb.auth.signInWithPassword(id));
   if(error){msg.textContent='Erreur : '+error.message;return}
   if(!data.session){msg.textContent='Compte créé. Confirme ton adresse mail puis connecte-toi.';return}
   location.reload();
