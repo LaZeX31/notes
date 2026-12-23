@@ -36,6 +36,7 @@ h1{margin:0;font:700 30px/1.2 var(--d);letter-spacing:-.02em}
 .it b,.it p{display:block;margin:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.it b{font:600 17px var(--d)}.it p{color:var(--mut);margin-top:2px}.it small{color:var(--mut);font-size:12px;display:block;margin-top:6px}
 .it.pin{border-color:var(--acc);background:linear-gradient(135deg,var(--sel),var(--card))}
 .empty{color:var(--mut);text-align:center;padding:56px 16px}
+.find{width:100%;max-width:680px;margin:0 auto;padding:8px 16px 0}.find input{width:100%;padding:12px 16px;border:1px solid var(--line);border-radius:14px;background:var(--card)}
 .top{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:14px 16px;position:relative;z-index:2}.top span{flex:1;text-align:right;color:var(--mut);font-size:12px}
 #tools{position:absolute;right:16px;top:64px;z-index:3;display:flex;flex-direction:column;align-items:stretch;min-width:210px;padding:8px;gap:2px;background:var(--card);border:1px solid var(--line);border-radius:20px;box-shadow:0 14px 36px #0006;transform-origin:top right;animation:pop .18s ease-out}
 #tools[hidden]{display:none}
@@ -124,6 +125,7 @@ nav{position:fixed;z-index:30;top:0;bottom:0;left:0;width:min(290px,82vw);box-sh
 <section id="mid">
  <div class="bar"><button id="menu" aria-label="Afficher ou masquer le menu" title="Menu">☰</button><h1 id="ttl">Notes</h1></div>
  <button id="new" title="Nouvelle note (Alt+N)" aria-label="Nouvelle note">+</button>
+ <div class="find"><input id="q" type="search" placeholder="Rechercher dans les notes" aria-label="Rechercher dans les notes"></div>
  <div id="list"></div>
 </section>
 <main>
@@ -170,12 +172,12 @@ const $=s=>document.querySelector(s),app=$('#app');
 const COL={'':'Sans couleur','#d9534f':'Rouge','#e59a2f':'Orange','#3d9a5f':'Vert','#3b7dd8':'Bleu','#8a63c9':'Violet'};
 const INK={'#e0483e':'Rouge','#d97f10':'Orange','#2e9e5b':'Vert','#3b82e0':'Bleu','#9b5de0':'Violet'};
 let notes={},cur=null,filter={k:'all'},mode='edit',coll=null,prefs={theme:'',size:'17px',acc:'',font:'',lh:'1.75',prev:'1',date:'1',anim:'1'},KEY='carnet';
-const dirty=new Set(),busy=new Set(),timers={};
+const dirty=new Set(),busy=new Set(),timers={},base={};
 const esc=s=>String(s).replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
 const el=(t,p={},...k)=>{const e=Object.assign(document.createElement(t),p);e.append(...k);return e};
 const clean=(n,id)=>({id,t:String(n.t||''),b:String(n.b||''),f:String(n.f||''),g:Array.isArray(n.g)?n.g.map(String):[],col:COL[n.col]!==undefined?n.col:'',pin:!!n.pin,fav:!!n.fav,arc:!!n.arc,del:!!n.del,c:+n.c||Date.now(),u:+n.u||Date.now(),daily:!!n.daily,day:String(n.day||''),r:Array.isArray(n.r)?n.r.filter(x=>x&&INK[x.c]&&x.e>x.s).map(x=>({s:+x.s,e:+x.e,c:x.c})):[]});
-const cache=()=>{try{localStorage.setItem(KEY,JSON.stringify({notes,dirty:[...dirty]}))}catch(e){}};
-const load=()=>{try{const d=JSON.parse(localStorage.getItem(KEY));for(const id in d.notes)notes[id]=clean(d.notes[id],id);d.dirty.forEach(i=>dirty.add(i))}catch(e){}};
+const cache=()=>{try{localStorage.setItem(KEY,JSON.stringify({notes,dirty:[...dirty],base}))}catch(e){}};
+const load=()=>{try{const d=JSON.parse(localStorage.getItem(KEY));for(const id in d.notes)notes[id]=clean(d.notes[id],id);d.dirty.forEach(i=>dirty.add(i));Object.assign(base,d.base)}catch(e){}};
 const status=s=>$('#state').textContent=s;
 // ---- catégories : la liste est gardée dans une note spéciale (synchronisée comme les autres) ----
 const CATS='__cats';
@@ -215,11 +217,39 @@ function picker(){
  if(!P.open)P.showModal();
 }
 
+const newId=()=>Date.now().toString(36)+Math.random().toString(36).slice(2,7);
+// garde la version « perdante » d'un conflit dans une nouvelle note
+function copy(n){
+ const id=newId();
+ notes[id]=clean({...n,t:(n.t||'Sans titre')+' (copie en conflit)',u:Date.now()},id);
+ save(id,true);return id;
+}
+// compare avec la version du compte avant d'envoyer ; true = plus rien à envoyer
+function settle(id,r){
+ const n=notes[id];
+ if(!r||(n&&r.u===n.u))return false;
+ if(base[id]===undefined?!n||r.u<=n.u:r.u===base[id])return false;
+ const theirs=clean(r,id);
+ const keep=()=>{notes[id]=theirs;base[id]=theirs.u;dirty.delete(id);return true};
+ // suppression locale d'une note modifiée ailleurs : on la garde
+ if(!n)return keep();
+ // liste des catégories : la plus récente gagne, sans copie
+ if(id===CATS)return theirs.u>n.u?keep():false;
+ const same=n.t===theirs.t&&n.b===theirs.b&&JSON.stringify(n.r)===JSON.stringify(theirs.r);
+ if(theirs.u>n.u){
+  if(!same){const c=copy(n);if(cur===id)cur=c}
+  return keep();
+ }
+ if(!same)copy(theirs);
+ return false;
+}
 async function push(id){
  if(!coll||busy.has(id))return;busy.add(id);
- const n=notes[id],stamp=n&&n.u;
  try{
-  if(n){const {id:_,...d}=n;await coll.doc(id).set(d)}else await coll.doc(id).delete();
+  const doc=coll.doc(id);
+  if(doc.get&&settle(id,await doc.get())){busy.delete(id);cache();refresh();return}
+  const n=notes[id],stamp=n&&n.u;
+  if(n){const {id:_,...d}=n;await doc.set(d);base[id]=stamp}else{await doc.delete();delete base[id]}
   busy.delete(id);
   if((notes[id]&&notes[id].u)===stamp){dirty.delete(id);status('Enregistré')}else push(id);
  }catch(e){busy.delete(id);status('Non synchronisé (gardé sur cet appareil)')}
@@ -232,11 +262,16 @@ function save(id,now){
 }
 function change(p,now){const n=notes[cur];if(!n)return;if(p.b!==undefined&&p.b!==n.b)p={...p,r:shift(n.r,n.b,p.b)};Object.assign(n,p,{u:Date.now()});save(cur,now);nav();list();extras()}
 
+// minuscules et sans accents
+const norm=s=>s.normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase();
 function visible(){
  const s='u',{k,v}=filter;
+ const q=norm($('#q').value.trim());
  return Object.values(notes).filter(n=>{
   if(n.id===CATS)return false;
   if(k==='trash'?!n.del:n.del)return false;
+  // une recherche porte sur toutes les notes, catégories comprises
+  if(q)return norm(n.t+'\n'+n.b+'\n'+n.g.join(' ')).includes(q);
   if(k==='fav'&&!n.fav)return false;
   if(k==='tag'&&!n.g.includes(v))return false;
   if(k==='all'&&n.g.length)return false;
@@ -245,14 +280,14 @@ function visible(){
 }
 function nav(){
  const all=Object.values(notes).filter(n=>n.id!==CATS),live=all.filter(n=>!n.del),act=live,N=$('nav');N.replaceChildren();$('#ttl').textContent=filter.k==='fav'?'Favoris':filter.k==='trash'?'Corbeille':filter.k==='tag'?filter.v:'Notes';
- const item=(label,k,v,count)=>N.append(el('button',{className:filter.k===k&&filter.v===v?'on':'',onclick:()=>{filter={k,v};app.dataset.v='list';nav();list();if(matchMedia('(max-width:760px)').matches&&!app.classList.contains('nonav'))$('#menu').click()}},el('span',{textContent:label}),el('small',{textContent:count})));
+ const item=(label,k,v,count)=>N.append(el('button',{className:filter.k===k&&filter.v===v?'on':'',onclick:()=>{filter={k,v};$('#q').value='';app.dataset.v='list';nav();list();if(matchMedia('(max-width:760px)').matches&&!app.classList.contains('nonav'))$('#menu').click()}},el('span',{textContent:label}),el('small',{textContent:count})));
  item('Toutes les notes','all',undefined,act.filter(n=>!n.g.length).length);
  item('Favoris','fav',undefined,act.filter(n=>n.fav).length);
  N.append(el('small',{className:'sec',textContent:'Catégories'}));
  cats().forEach(c=>item(c,'tag',c,act.filter(n=>n.g.includes(c)).length));
  N.append(el('button',{textContent:'+ Nouvelle catégorie',onclick:()=>catDialog('')}));
  item('Corbeille','trash',undefined,all.length-live.length);
- N.append(el('button',{onclick:()=>{app.dataset.v='settings';openKey=null;params();if(matchMedia('(max-width:760px)').matches&&!app.classList.contains('nonav'))$('#menu').click()}},el('span',{textContent:'⚙ Paramètres'}),hasUpdate()?el('small',{className:'dot',title:'Mise à jour disponible',textContent:'●'}):''));
+ N.append(el('button',{onclick:()=>{enter();app.dataset.v='settings';openKey=null;params();if(matchMedia('(max-width:760px)').matches&&!app.classList.contains('nonav'))$('#menu').click()}},el('span',{textContent:'⚙ Paramètres'}),hasUpdate()?el('small',{className:'dot',title:'Mise à jour disponible',textContent:'●'}):''));
 }
 function params(){
 const N=$('#opts');N.replaceChildren();
@@ -270,8 +305,8 @@ N.append(el('button',{className:'row'+(up?' upd':''),onclick:()=>up?showUpdate()
 account(N);
 }
 // ---- mise à jour de l'appli (compare la version ci-dessous à version.json) ----
-const APP_VERSION='1.3';
-const APP_NOTES=["Une note rangée dans une catégorie n’apparaît plus dans « Toutes les notes »"];
+const APP_VERSION='1.4';
+const APP_NOTES=["Recherche dans toutes les notes","Le bouton retour du téléphone ferme la note","Synchronisation plus sûre : en cas de conflit, une copie est gardée"];
 let latest=null,checking=false,openKey=null;
 const num=v=>String(v).split('.').map(x=>+x||0);
 const hasUpdate=()=>{if(!latest)return false;const a=num(latest.version),b=num(APP_VERSION);for(let i=0;i<Math.max(a.length,b.length);i++){if((a[i]||0)!==(b[i]||0))return(a[i]||0)>(b[i]||0)}return false};
@@ -313,11 +348,19 @@ N.append(el('div',{className:'row form'},...head('Connecte-toi pour synchroniser
 // relit les notes du compte
 async function pull(){
  if(!me)return;
+ // seules les notes déjà synchronisées avant la lecture peuvent être retirées
+ const before=Object.keys(notes).filter(i=>!dirty.has(i));
  const {data,error}=await sb.from('notes').select('id,data');
  if(error)return status('Synchronisation indisponible');
  const seen=new Set();
- for(const d of data){seen.add(d.id);if(!dirty.has(d.id))notes[d.id]=clean(d.data,d.id)}
- for(const i in notes)if(!seen.has(i)&&!dirty.has(i))delete notes[i];
+ for(const d of data){
+  seen.add(d.id);if(dirty.has(d.id))continue;
+  const n=clean(d.data,d.id);
+  // une réponse en retard ne remplace pas une version plus récente
+  if(notes[d.id]&&notes[d.id].u>n.u)continue;
+  notes[d.id]=n;base[d.id]=n.u;
+ }
+ for(const i of before)if(!seen.has(i)&&!dirty.has(i)){delete notes[i];delete base[i]}
  cache();refresh();ready=true;reset();
 }
 async function connect(){
@@ -332,11 +375,13 @@ async function connect(){
  refresh();
  const done=r=>{if(r.error)throw r.error};
  coll={doc:id=>({
+  get:async()=>{const r=await sb.from('notes').select('data').match({user_id:me.id,id}).maybeSingle();done(r);return r.data&&r.data.data},
   set:async d=>done(await sb.from('notes').upsert({user_id:me.id,id,data:d})),
   delete:async()=>done(await sb.from('notes').delete().match({user_id:me.id,id}))
  })};
  await Promise.all([...dirty].map(push));
  await pull();
+ addEventListener('online',async()=>{await Promise.all([...dirty].map(push));pull()});
  setInterval(()=>{if(document.visibilityState==='visible')pull()},20000);
  document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible')pull()});
 }
@@ -349,7 +394,7 @@ function drop(id){delete notes[id];if(cur===id)cur=null;save(id,true)}
 function list(){
  const L=$('#list'),v=visible();L.replaceChildren();
  if(filter.k==='tag')L.append(el('div',{className:'catbar'},el('button',{textContent:'Renommer',onclick:()=>catDialog(filter.v)}),el('button',{className:'danger',textContent:'Supprimer la catégorie',onclick:()=>ask('Supprimer la catégorie « '+filter.v+' » ? Les notes sont gardées.',()=>delCat(filter.v))})));
- if(!v.length)L.append(el('div',{className:'empty',textContent:'Aucune note'}));
+ if(!v.length)L.append(el('div',{className:'empty',textContent:$('#q').value.trim()?'Aucun résultat':'Aucune note'}));
  if(filter.k==='trash'&&v.length)L.append(el('button',{id:'empty',className:'danger',textContent:'Vider la corbeille',onclick:()=>ask('Supprimer pour toujours toutes les notes de la corbeille ?',()=>{Object.values(notes).filter(n=>n.del).forEach(n=>drop(n.id));refresh()})}));
  v.forEach(n=>{
   const h=el('b');
@@ -357,11 +402,17 @@ function list(){
   L.append(el('button',{className:'it'+(n.pin?' pin':''),onclick:()=>open(n.id)},h,el('p',{textContent:n.b.replace(/\s+/g,' ').slice(0,90)||' '}),el('small',{textContent:new Date(n.u).toLocaleDateString('fr-FR',{day:'numeric',month:'short',year:'numeric'})+(n.f?' · '+n.f:'')+(n.g.length?' · '+n.g.join(', '):'')})));
  });
 }
-function open(id){cur=id;menu(false);app.dataset.v='edit';editor();list()}
+function open(id){cur=id;menu(false);enter();app.dataset.v='edit';editor();list()}
 function editor(){
  const n=notes[cur];$('#none').hidden=!!n;$('#ed').style.display=n?'contents':'none';$('#ed').hidden=!n;
  if(!n){if(app.dataset.v==='edit')app.dataset.v='list';return}
- for(const [s,v] of [['#title',n.t],['#body',n.b]]){const e=$(s);if(document.activeElement!==e&&e.value!==v)e.value=v}
+ for(const [s,v] of [['#title',n.t],['#body',n.b]]){
+  const e=$(s),focus=document.activeElement===e;
+  if(e.value===v||(focus&&dirty.has(cur)))continue;
+  const a=e.selectionStart,b=e.selectionEnd;
+  e.value=v;
+  if(focus)e.setSelectionRange(a,b);
+ }
  $('#title').readOnly=$('#body').readOnly=n.del;tools();extras();
 }
 function tools(){
@@ -448,7 +499,16 @@ $('#body').onkeydown=e=>{
  if(m[2])put('\n'+(m[1]==='• '?'• ':'☐ '),p,p);else put('',s,p);
 };
 function menu(show){$('#tools').hidden=!show;$('#more').ariaExpanded=String(show)}
-function back(){cur=null;app.dataset.v='list';refresh()}
+// une entrée d'historique par écran ouvert, pour que « retour » ferme l'écran
+function enter(){if(!(history.state&&history.state.v))history.pushState({v:1},'')}
+function show(){cur=null;app.dataset.v='list';refresh()}
+function back(){show();if(history.state&&history.state.v)history.back()}
+history.replaceState(null,'');
+addEventListener('popstate',()=>{
+ const d=document.querySelector('dialog[open]');
+ if(d){d.close();if(app.dataset.v!=='list')enter();return}
+ if(app.dataset.v!=='list')show();
+});
 function refresh(){nav();list();editor()}
 function create(base={}){
  const id=Date.now().toString(36)+Math.random().toString(36).slice(2,7),k=filter.k;
@@ -459,6 +519,7 @@ function create(base={}){
 $('#title').oninput=e=>change({t:e.target.value});
 $('#body').oninput=e=>change({b:e.target.value});
 $('#new').onclick=()=>create();
+$('#q').oninput=list;
 // le menu glisse à l'ouverture et à la fermeture
 $('#menu').onclick=()=>{
  const N=$('nav'),h=!app.classList.contains('nonav'),still=!prefs.anim||matchMedia('(prefers-reduced-motion:reduce)').matches;
@@ -469,6 +530,7 @@ $('#menu').onclick=()=>{
 $('#scrim').onclick=()=>$('#menu').click();$('#close').onclick=back;$('#leave').onclick=back;$('#more').onclick=()=>menu($('#tools').hidden);
 try{const m=localStorage.getItem('carnet-menu');if(m==='0'||(m===null&&matchMedia('(max-width:760px)').matches))app.classList.add('nonav')}catch(e){}
 document.addEventListener('keydown',e=>{
+ if(e.key==='Escape'&&document.querySelector('dialog[open]'))return;
  if(e.key==='Escape'&&app.dataset.v!=='list')back();
  else if(e.altKey&&e.code==='KeyN'){e.preventDefault();create()}
  else if((e.ctrlKey||e.metaKey)&&e.key==='s'){e.preventDefault();dirty.forEach(push)}
