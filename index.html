@@ -373,8 +373,8 @@ N.append(el('button',{className:'row',onclick:()=>{filter={k:'trash'};$('#q').va
 account(N);
 }
 // ---- mise à jour de l'appli (compare la version ci-dessous à version.json) ----
-const APP_VERSION='1.6';
-const APP_NOTES=["Bouton « Chaque jour » : les cases se décochent chaque jour","« Nouvelle catégorie » en haut, la Corbeille dans les paramètres","Reste appuyé sur une catégorie pour la déplacer","Sous-catégories","Le code n’est plus demandé quand l’appli se recharge"];
+const APP_VERSION='1.7';
+const APP_NOTES=["Le code n’est demandé qu’après avoir complètement fermé l’appli","Bouton « Chaque jour » : les cases se décochent chaque jour","« Nouvelle catégorie » en haut, la Corbeille dans les paramètres","Reste appuyé sur une catégorie pour la déplacer","Sous-catégories"];
 let latest=null,checking=false,openKey=null;
 const num=v=>String(v).split('.').map(x=>+x||0);
 const hasUpdate=()=>{if(!latest)return false;const a=num(latest.version),b=num(APP_VERSION);for(let i=0;i<Math.max(a.length,b.length);i++){if((a[i]||0)!==(b[i]||0))return(a[i]||0)>(b[i]||0)}return false};
@@ -664,12 +664,7 @@ addEventListener('keydown',e=>{
  e.stopPropagation();
  if(/^\d$/.test(e.key))press(e.key);else if(e.key==='Backspace')press('⌫');
 },true);
-// un rechargement (mise à jour, connexion, actualisation) n'est pas « quitter l'appli » : pagehide passe avant visibilitychange
-let reloading=false;
-addEventListener('pagehide',()=>{reloading=true});
-addEventListener('pageshow',e=>{reloading=false;if(e.persisted&&!isLocked())lock()});
-document.addEventListener('visibilitychange',()=>{if(document.hidden&&!reloading&&!isLocked())lock()});
-// déjà ouverte avant le rechargement : pas de code (ce repère disparaît quand l'appli est fermée)
+// appli restée ouverte (arrière-plan ou rechargement) : pas de code (ce repère disparaît quand l'appli est fermée)
 let stillOpen=false;
 try{stillOpen=sessionStorage.getItem('carnet-ouvert')==='1'&&!!localStorage.getItem('carnet-code')}catch(e){}
 stillOpen?unlock():lock();
