@@ -63,6 +63,9 @@ h1{margin:0;font:700 30px/1.2 var(--d);letter-spacing:-.02em}
 .write #mirror,.sheet .write #body{position:absolute;inset:0;width:100%;height:100%;max-width:none;margin:0;padding:8px 24px 20px;border:0;font:var(--size,17px)/var(--lh,1.75) var(--f);letter-spacing:normal;white-space:pre-wrap;overflow-wrap:break-word;overflow-y:scroll;scrollbar-width:none}
 .sheet .write #body{color:transparent;caret-color:var(--fg)}
 #mirror{pointer-events:none;color:var(--fg)}
+/* lecture : liens cliquables, chacun sur une seule ligne */
+.sheet .write.view #mirror{pointer-events:auto;z-index:1;cursor:text}.sheet .write.view #body{opacity:0;pointer-events:none}
+#mirror a{display:inline-block;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;vertical-align:bottom;color:var(--acc,#7aa2ff);text-decoration:underline;cursor:pointer}
 #ink{display:flex;gap:4px;align-items:center}#ink button{width:28px;height:28px;padding:0;border-radius:50%;font-weight:600}#ink button:not(:last-child){border:4px solid var(--card)}#ink button:last-child{border:1px solid var(--line)}
 /* feuille Paramètres : poignée, titre avec icône, cartes, gros bouton vert */
 #app>#settings{display:none;overflow:auto;background:var(--bg)}
@@ -373,8 +376,8 @@ N.append(el('button',{className:'row',onclick:()=>{filter={k:'trash'};$('#q').va
 account(N);
 }
 // ---- mise à jour de l'appli (compare la version ci-dessous à version.json) ----
-const APP_VERSION='1.7';
-const APP_NOTES=["Le code n’est demandé qu’après avoir complètement fermé l’appli","Bouton « Chaque jour » : les cases se décochent chaque jour","« Nouvelle catégorie » en haut, la Corbeille dans les paramètres","Reste appuyé sur une catégorie pour la déplacer","Sous-catégories"];
+const APP_VERSION='1.8';
+const APP_NOTES=["Les liens sont cliquables et tiennent sur une ligne","Le code n’est demandé qu’après avoir complètement fermé l’appli","Bouton « Chaque jour » : les cases se décochent chaque jour","« Nouvelle catégorie » en haut, la Corbeille dans les paramètres","Reste appuyé sur une catégorie pour la déplacer","Sous-catégories"];
 let latest=null,checking=false,openKey=null;
 const num=v=>String(v).split('.').map(x=>+x||0);
 const hasUpdate=()=>{if(!latest)return false;const a=num(latest.version),b=num(APP_VERSION);for(let i=0;i<Math.max(a.length,b.length);i++){if((a[i]||0)!==(b[i]||0))return(a[i]||0)>(b[i]||0)}return false};
@@ -499,11 +502,34 @@ function shift(r,a,b){
  const end=a.length-q,nend=b.length-q,d=b.length-a.length;
  return r.map(x=>({c:x.c,s:x.s>=end?x.s+d:x.s>p?nend:x.s,e:x.e<=p?x.e:x.e>=end?x.e+d:p})).filter(x=>x.e>x.s);
 }
+const LINK=/(?:https?:\/\/|www\.)[^\s<>"]*[^\s<>"'.,;:!?)\]}»]/gi;
 function paint(){
- const n=notes[cur],M=$('#mirror');if(!n)return;M.replaceChildren();let at=0;
- for(const x of [...n.r].sort((a,b)=>a.s-b.s)){M.append(n.b.slice(at,x.s));const t=el('span',{textContent:n.b.slice(x.s,x.e)});t.style.color=x.c;M.append(t);at=x.e}
- M.append(n.b.slice(at)+'\u200b');M.scrollTop=$('#body').scrollTop;
+ const n=notes[cur],M=$('#mirror'),t=$('#body');if(!n)return;M.replaceChildren();
+ const links=[...n.b.matchAll(LINK)],view=links.length>0&&document.activeElement!==t;
+ M.parentNode.classList.toggle('view',view);M.setAttribute('aria-hidden',String(!view));
+ const colors=[...n.r].sort((a,b)=>a.s-b.s);
+ // écrit le texte de "from" à "to" dans "box", avec les couleurs
+ const add=(box,from,to)=>{let at=from;for(const x of colors){const s=Math.max(x.s,at),e=Math.min(x.e,to);if(e<=s)continue;box.append(n.b.slice(at,s));const c=el('span',{textContent:n.b.slice(s,e)});c.style.color=x.c;box.append(c);at=e}box.append(n.b.slice(at,to))};
+ let at=0;
+ if(view)for(const m of links){
+  add(M,at,m.index);at=m.index+m[0].length;
+  const a=el('a',{href:/^www\./i.test(m[0])?'https://'+m[0]:m[0],target:'_blank',rel:'noopener noreferrer',title:m[0]});
+  add(a,m.index,at);M.append(a);
+ }
+ add(M,at,n.b.length);M.append('\u200b');M.scrollTop=t.scrollTop;
 }
+// toucher le texte (hors lien) remet en écriture, au même endroit
+$('#mirror').onclick=e=>{
+ if(e.target.closest('a')||String(getSelection()))return;
+ const M=$('#mirror'),t=$('#body');
+ let node,off;const p=document.caretPositionFromPoint?.(e.clientX,e.clientY);
+ if(p){node=p.offsetNode;off=p.offset}else{const r=document.caretRangeFromPoint?.(e.clientX,e.clientY);if(r){node=r.startContainer;off=r.startOffset}}
+ let pos=t.value.length;
+ if(node&&M.contains(node)){const r=document.createRange();r.setStart(M,0);r.setEnd(node,off);pos=Math.min(r.toString().length,pos)}
+ const top=M.scrollTop;t.focus({preventScroll:true});t.setSelectionRange(pos,pos);t.scrollTop=top;
+};
+$('#body').addEventListener('focus',paint);
+$('#body').addEventListener('blur',paint);
 function ink(c){
  const n=notes[cur],t=$('#body'),a=t.selectionStart,b=t.selectionEnd;
  if(a===b)return status('Sélectionne du texte d’abord');
